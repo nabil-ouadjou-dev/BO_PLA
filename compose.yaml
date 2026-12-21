@@ -1,0 +1,138 @@
+
+services:
+
+  # 1. Main application backend
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: 8000
+      APP_MODULE: ${BACKEND_APP_MODULE:-main:app}
+      DB_HOST: database
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ./data:/data
+    depends_on:
+      database:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # 2. React frontend
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+  # 3. Scraping API
+  scraper:
+    build:
+      context: ./scraper
+      dockerfile: Dockerfile
+    environment:
+      PORT: 8001
+      APP_MODULE: ${SCRAPER_APP_MODULE:-main:app}
+      SELENIUM_URL: http://chrome:4444
+      DB_HOST: database
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "8001:8001"
+    volumes:
+      - ./data:/data
+    depends_on:
+      - chrome
+      - database
+    restart: unless-stopped
+
+  # 4. Tier validation API
+  tire_validation:
+    build:
+      context: ./tire_validation
+      dockerfile: Dockerfile
+    environment:
+      PORT: 8002
+      APP_MODULE: ${TIER_APP_MODULE:-main:app}
+      DB_HOST: database
+      DB_PORT: 3306
+      DB_NAME: ${DB_NAME}
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "8002:8002"
+    depends_on:
+      database:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # 5. Screenshot API
+  screenshots:
+    build:
+      context: ./screenshots
+      dockerfile: Dockerfile
+    environment:
+      PORT: 8003
+      APP_MODULE: ${SCREENSHOTS_APP_MODULE:-main:app}
+    volumes:
+      - ./data:/data
+    ports:
+      - "8003:8003"
+    restart: unless-stopped
+
+  # 6. MariaDB
+  database:
+    image: mariadb:10.11
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MARIADB_DATABASE: ${DB_NAME}
+      MARIADB_USER: ${DB_USER}
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - mariadb_data:/var/lib/mysql
+      - ./database/init:/docker-entrypoint-initdb.d
+    ports:
+      - "3306:3306"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # 7. Selenium browser
+  chrome:
+    image: selenium/standalone-chrome:4.27.0
+    shm_size: 2gb
+    restart: unless-stopped
+
+  # 8. n8n automation
+  n8n:
+    image: n8nio/n8n:1.123.28
+    ports:
+      - "5678:5678"
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      GENERIC_TIMEZONE: Africa/Casablanca
+      TZ: Africa/Casablanca
+      N8N_SECURE_COOKIE: "false"
+    volumes:
+      - n8n_data:/home/node/.n8n
+      - ./n8n/workflows:/workflows
+      - ./data:/data
+    restart: unless-stopped
+
+volumes:
+  mariadb_data:
+  n8n_data:
